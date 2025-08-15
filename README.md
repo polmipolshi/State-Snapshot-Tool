@@ -14,6 +14,7 @@ The State Snapshot Tool enables developers to create, manage, and inspect snapsh
 - 📝 **Metadata Tracking**: Store names, descriptions, and timestamps
 - 🔄 **Batch Operations**: Add multiple data points efficiently
 - ⚡ **Active/Inactive States**: Control snapshot visibility and usage
+- 🆚 **Snapshot Comparison Engine**: Compare snapshots to identify changes, additions, and deletions
 
 ## 🚀 Quick Start
 
@@ -78,6 +79,22 @@ clarinet console
   false) ;; can-manage
 ```
 
+### Comparing Snapshots
+
+```clarity
+;; Create a comparison between two snapshots
+(contract-call? .state-snapshot-tool create-snapshot-comparison u1 u2)
+
+;; Compare a specific key between snapshots
+(contract-call? .state-snapshot-tool compare-snapshot-key u1 u2 "user-balance-alice")
+
+;; Get detailed difference for a key
+(contract-call? .state-snapshot-tool get-key-difference u1 u2 "user-balance-alice")
+
+;; Check if a key has changed
+(contract-call? .state-snapshot-tool has-key-changed u1 u2 "user-balance-alice")
+```
+
 ## 📚 API Reference
 
 ### Public Functions
@@ -106,6 +123,12 @@ Manages user permissions
 Controls snapshot active state
 - **Access**: Snapshot creator or owner
 
+#### `create-snapshot-comparison`
+Creates a comparison analysis between two snapshots
+- **Parameters**: `base-snapshot-id`, `target-snapshot-id`
+- **Returns**: `comparison-id`
+- **Access**: Authorized users only
+
 ### Read-Only Functions
 
 #### `get-snapshot`
@@ -125,6 +148,21 @@ Lists all snapshots created by a user
 
 #### `get-total-snapshots`
 Returns total number of snapshots created
+
+#### `compare-snapshot-key`
+Compares a specific key between two snapshots
+- **Parameters**: `base-snapshot-id`, `target-snapshot-id`, `key`
+- **Returns**: Status ("unchanged", "modified", "added", "removed", "not-found")
+
+#### `get-key-difference`
+Gets detailed difference information for a key
+- **Parameters**: `base-snapshot-id`, `target-snapshot-id`, `key`
+- **Returns**: Difference object with base/target values and status
+
+#### `has-key-changed`
+Checks if a key has changed between snapshots
+- **Parameters**: `base-snapshot-id`, `target-snapshot-id`, `key`
+- **Returns**: Boolean indicating if key changed
 
 ## 🔧 Data Types
 

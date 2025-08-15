@@ -5,6 +5,8 @@
 (define-constant err-snapshot-not-found (err u103))
 (define-constant err-invalid-contract (err u104))
 (define-constant err-unauthorized (err u105))
+(define-constant err-comparison-failed (err u106))
+(define-constant err-same-snapshot (err u107))
 
 (define-data-var next-snapshot-id uint u1)
 (define-data-var total-snapshots uint u0)
@@ -46,6 +48,21 @@
   principal
   (list 100 uint)
 )
+
+(define-map snapshot-comparisons
+  {base-snapshot: uint, target-snapshot: uint}
+  {
+    comparison-id: uint,
+    created-by: principal,
+    created-at: uint,
+    total-keys-compared: uint,
+    keys-added: uint,
+    keys-removed: uint,
+    keys-modified: uint
+  }
+)
+
+(define-data-var next-comparison-id uint u1)
 
 (define-private (is-authorized (action (string-ascii 16)))
   (or
@@ -258,4 +275,136 @@
 
 (define-read-only (get-recent-snapshots (limit uint))
   (ok limit)
+)
+
+(define-private (values-equal (data1 {value-type: (string-ascii 32),
+                                     string-value: (optional (string-ascii 256)),
+                                     uint-value: (optional uint),
+                                     bool-value: (optional bool),
+                                     principal-value: (optional principal)})
+                             (data2 {value-type: (string-ascii 32),
+                                     string-value: (optional (string-ascii 256)),
+                                     uint-value: (optional uint),
+                                     bool-value: (optional bool),
+                                     principal-value: (optional principal)}))
+  (and
+    (is-eq (get value-type data1) (get value-type data2))
+    (is-eq (get string-value data1) (get string-value data2))
+    (is-eq (get uint-value data1) (get uint-value data2))
+    (is-eq (get bool-value data1) (get bool-value data2))
+    (is-eq (get principal-value data1) (get principal-value data2))
+  )
+)
+
+(define-public (create-snapshot-comparison (base-snapshot-id uint) (target-snapshot-id uint))
+  (let
+    (
+      (comparison-id (var-get next-comparison-id))
+      (base-snapshot (unwrap! (map-get? snapshots base-snapshot-id) err-snapshot-not-found))
+      (target-snapshot (unwrap! (map-get? snapshots target-snapshot-id) err-snapshot-not-found))
+      (current-time stacks-block-height)
+    )
+    (asserts! (is-authorized "read") err-unauthorized)
+    (asserts! (not (is-eq base-snapshot-id target-snapshot-id)) err-same-snapshot)
+    (asserts! (get active base-snapshot) err-invalid-snapshot)
+    (asserts! (get active target-snapshot) err-invalid-snapshot)
+    
+    (map-set snapshot-comparisons {base-snapshot: base-snapshot-id, target-snapshot: target-snapshot-id} {
+      comparison-id: comparison-id,
+      created-by: tx-sender,
+      created-at: current-time,
+      total-keys-compared: u0,
+      keys-added: u0,
+      keys-removed: u0,
+      keys-modified: u0
+    })
+    
+    (var-set next-comparison-id (+ comparison-id u1))
+    (ok comparison-id)
+  )
+)
+
+(define-read-only (compare-snapshot-key (base-snapshot-id uint) (target-snapshot-id uint) (key (string-ascii 128)))
+  (let
+    (
+      (base-data (map-get? snapshot-data {snapshot-id: base-snapshot-id, key: key}))
+      (target-data (map-get? snapshot-data {snapshot-id: target-snapshot-id, key: key}))
+    )
+    (asserts! (is-authorized "read") err-unauthorized)
+    
+    (if (and (is-some base-data) (is-some target-data))
+      (if (values-equal (unwrap-panic base-data) (unwrap-panic target-data))
+        (ok "unchanged")
+        (ok "modified"))
+      (if (is-some base-data)
+        (ok "removed")
+        (if (is-some target-data)
+          (ok "added")
+          (ok "not-found"))))
+  )
+)
+
+(define-read-only (get-snapshot-comparison (base-snapshot-id uint) (target-snapshot-id uint))
+  (map-get? snapshot-comparisons {base-snapshot: base-snapshot-id, target-snapshot: target-snapshot-id})
+)
+
+(define-read-only (get-comparison-summary (base-snapshot-id uint) (target-snapshot-id uint))
+  (let ((comparison (map-get? snapshot-comparisons {base-snapshot: base-snapshot-id, target-snapshot: target-snapshot-id})))
+    (asserts! (is-authorized "read") err-unauthorized)
+    (ok comparison)
+  )
+)
+
+(define-read-only (get-key-difference (base-snapshot-id uint) (target-snapshot-id uint) (key (string-ascii 128)))
+  (let
+    (
+      (base-data (map-get? snapshot-data {snapshot-id: base-snapshot-id, key: key}))
+      (target-data (map-get? snapshot-data {snapshot-id: target-snapshot-id, key: key}))
+    )
+    (asserts! (is-authorized "read") err-unauthorized)
+    (ok {
+      key: key,
+      base-value: base-data,
+      target-value: target-data,
+      status: (unwrap-panic (compare-snapshot-key base-snapshot-id target-snapshot-id key))
+    })
+  )
+)
+
+(define-read-only (has-key-changed (base-snapshot-id uint) (target-snapshot-id uint) (key (string-ascii 128)))
+  (let ((status (unwrap-panic (compare-snapshot-key base-snapshot-id target-snapshot-id key))))
+    (not (is-eq status "unchanged"))
+  )
+)
+
+(define-read-only (get-comparison-metadata (base-snapshot-id uint) (target-snapshot-id uint))
+  (let
+    (
+      (base-snapshot (map-get? snapshots base-snapshot-id))
+      (target-snapshot (map-get? snapshots target-snapshot-id))
+      (comparison (map-get? snapshot-comparisons {base-snapshot: base-snapshot-id, target-snapshot: target-snapshot-id}))
+    )
+    (asserts! (is-authorized "read") err-unauthorized)
+    (ok {
+      base-snapshot: base-snapshot,
+      target-snapshot: target-snapshot,
+      comparison: comparison
+    })
+  )
+)
+
+(define-read-only (validate-snapshots-for-comparison (base-snapshot-id uint) (target-snapshot-id uint))
+  (let
+    (
+      (base-snapshot (map-get? snapshots base-snapshot-id))
+      (target-snapshot (map-get? snapshots target-snapshot-id))
+    )
+    (and
+      (is-some base-snapshot)
+      (is-some target-snapshot)
+      (get active (unwrap-panic base-snapshot))
+      (get active (unwrap-panic target-snapshot))
+      (not (is-eq base-snapshot-id target-snapshot-id))
+    )
+  )
 )
