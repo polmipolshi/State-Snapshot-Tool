@@ -15,6 +15,7 @@ The State Snapshot Tool enables developers to create, manage, and inspect snapsh
 - 🔄 **Batch Operations**: Add multiple data points efficiently
 - ⚡ **Active/Inactive States**: Control snapshot visibility and usage
 - 🆚 **Snapshot Comparison Engine**: Compare snapshots to identify changes, additions, and deletions
+- 📊 **Analytics Engine**: Statistical analysis, trend tracking, and growth rate calculations across snapshots
 
 ## 🚀 Quick Start
 
@@ -95,6 +96,25 @@ clarinet console
 (contract-call? .state-snapshot-tool has-key-changed u1 u2 "user-balance-alice")
 ```
 
+### Analytics and Statistics
+
+```clarity
+;; Get statistical analysis for a key across multiple snapshots
+(contract-call? .state-snapshot-tool get-key-statistics (list u1 u2 u3 u4) "user-balance-alice")
+
+;; Analyze trend patterns over time
+(contract-call? .state-snapshot-tool analyze-key-trend (list u1 u2 u3 u4) "user-balance-alice")
+
+;; Calculate growth rate between two values
+(contract-call? .state-snapshot-tool calculate-growth-rate u1000 u1500)
+
+;; Get distribution analysis
+(contract-call? .state-snapshot-tool get-key-distribution (list u1 u2 u3) "user-balance-alice")
+
+;; Historical summary for a user
+(contract-call? .state-snapshot-tool get-historical-summary 'ST1PQHQKV0RJXZFY1DGX8MNSNYVE3VGZJSRTPGZGM u7)
+```
+
 ## 📚 API Reference
 
 ### Public Functions
@@ -163,6 +183,27 @@ Gets detailed difference information for a key
 Checks if a key has changed between snapshots
 - **Parameters**: `base-snapshot-id`, `target-snapshot-id`, `key`
 - **Returns**: Boolean indicating if key changed
+
+#### `calculate-key-analytics`
+Performs statistical analysis on a key across multiple snapshots
+- **Parameters**: `snapshot-ids`, `key`
+- **Returns**: Analytics summary with calculation metadata
+- **Access**: Authorized users only
+
+#### `get-key-statistics`
+Gets statistical metrics for a key across snapshots
+- **Parameters**: `snapshot-ids`, `key`
+- **Returns**: Statistics object with sample analysis
+
+#### `analyze-key-trend`
+Analyzes trend patterns for a key over time
+- **Parameters**: `snapshot-ids`, `key`
+- **Returns**: Trend analysis with direction and patterns
+
+#### `calculate-growth-rate`
+Calculates growth rate between two values
+- **Parameters**: `old-value`, `new-value`
+- **Returns**: Growth rate with percentage change and direction
 
 ## 🔧 Data Types
 

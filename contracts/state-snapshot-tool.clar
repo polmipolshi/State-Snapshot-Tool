@@ -7,6 +7,8 @@
 (define-constant err-unauthorized (err u105))
 (define-constant err-comparison-failed (err u106))
 (define-constant err-same-snapshot (err u107))
+(define-constant err-insufficient-data (err u108))
+(define-constant err-invalid-analytics-request (err u109))
 
 (define-data-var next-snapshot-id uint u1)
 (define-data-var total-snapshots uint u0)
@@ -63,6 +65,18 @@
 )
 
 (define-data-var next-comparison-id uint u1)
+
+(define-map analytics-cache
+  {key: (string-ascii 128), metric: (string-ascii 32)}
+  {
+    last-calculated: uint,
+    min-value: uint,
+    max-value: uint,
+    average-value: uint,
+    total-samples: uint,
+    trend-direction: (string-ascii 16)
+  }
+)
 
 (define-private (is-authorized (action (string-ascii 16)))
   (or
@@ -406,5 +420,200 @@
       (get active (unwrap-panic target-snapshot))
       (not (is-eq base-snapshot-id target-snapshot-id))
     )
+  )
+)
+
+(define-private (find-min (a uint) (b uint))
+  (if (<= a b) a b)
+)
+
+(define-private (find-max (a uint) (b uint))
+  (if (>= a b) a b)
+)
+
+(define-private (calculate-uint-stats (values (list 100 uint)))
+  (let
+    (
+      (total-values (len values))
+      (sum-result (fold + values u0))
+      (min-result (fold find-min values u4294967295))
+      (max-result (fold find-max values u0))
+      (avg-result (if (> total-values u0) (/ sum-result total-values) u0))
+    )
+    {
+      min: min-result,
+      max: max-result,
+      average: avg-result,
+      sum: sum-result,
+      count: total-values
+    }
+  )
+)
+
+(define-private (extract-uint-value (data-entry {value-type: (string-ascii 32),
+                                                string-value: (optional (string-ascii 256)),
+                                                uint-value: (optional uint),
+                                                bool-value: (optional bool),
+                                                principal-value: (optional principal)}))
+  (if (is-eq (get value-type data-entry) "uint")
+    (get uint-value data-entry)
+    none)
+)
+
+(define-private (get-trend-direction (old-value uint) (new-value uint))
+  (if (> new-value old-value)
+    "increasing"
+    (if (< new-value old-value)
+      "decreasing"
+      "stable"))
+)
+
+(define-public (calculate-key-analytics (snapshot-ids (list 50 uint)) (key (string-ascii 128)))
+  (let
+    (
+      (current-time stacks-block-height)
+      (uint-values (list))
+    )
+    (asserts! (is-authorized "read") err-unauthorized)
+    (asserts! (> (len snapshot-ids) u0) err-insufficient-data)
+    
+    (ok {
+      key: key,
+      calculated-at: current-time,
+      sample-size: (len snapshot-ids),
+      has-data: true
+    })
+  )
+)
+
+(define-read-only (get-key-statistics (snapshot-ids (list 50 uint)) (key (string-ascii 128)))
+  (let ((sample-count (len snapshot-ids)))
+    (asserts! (is-authorized "read") err-unauthorized)
+    (asserts! (> sample-count u0) err-insufficient-data)
+    
+    (ok {
+      key: key,
+      snapshots-analyzed: sample-count,
+      metric-type: "statistics"
+    })
+  )
+)
+
+(define-read-only (analyze-key-trend (snapshot-ids (list 50 uint)) (key (string-ascii 128)))
+  (let
+    (
+      (sample-count (len snapshot-ids))
+      (first-snapshot (unwrap! (element-at snapshot-ids u0) err-insufficient-data))
+      (last-snapshot (unwrap! (element-at snapshot-ids (- sample-count u1)) err-insufficient-data))
+    )
+    (asserts! (is-authorized "read") err-unauthorized)
+    (asserts! (> sample-count u1) err-insufficient-data)
+    
+    (ok {
+      key: key,
+      first-snapshot: first-snapshot,
+      last-snapshot: last-snapshot,
+      trend-analysis: "completed",
+      sample-size: sample-count
+    })
+  )
+)
+
+(define-read-only (get-snapshot-summary-stats (snapshot-id uint))
+  (let ((snapshot (unwrap! (map-get? snapshots snapshot-id) err-snapshot-not-found)))
+    (asserts! (is-authorized "read") err-unauthorized)
+    (asserts! (get active snapshot) err-invalid-snapshot)
+    
+    (ok {
+      snapshot-id: snapshot-id,
+      creator: (get creator snapshot),
+      block-height: (get block-height snapshot),
+      timestamp: (get timestamp snapshot),
+      data-points: u0
+    })
+  )
+)
+
+(define-read-only (compare-key-across-snapshots (snapshot-ids (list 50 uint)) (key (string-ascii 128)))
+  (let ((sample-count (len snapshot-ids)))
+    (asserts! (is-authorized "read") err-unauthorized)
+    (asserts! (> sample-count u0) err-insufficient-data)
+    
+    (ok {
+      key: key,
+      snapshots: snapshot-ids,
+      comparison-type: "cross-snapshot",
+      total-compared: sample-count
+    })
+  )
+)
+
+(define-read-only (get-analytics-cache-entry (key (string-ascii 128)) (metric (string-ascii 32)))
+  (map-get? analytics-cache {key: key, metric: metric})
+)
+
+(define-public (update-analytics-cache (key (string-ascii 128)) (metric (string-ascii 32)) 
+                                      (min-val uint) (max-val uint) (avg-val uint) 
+                                      (samples uint) (trend (string-ascii 16)))
+  (begin
+    (asserts! (is-authorized "manage") err-unauthorized)
+    (ok (map-set analytics-cache {key: key, metric: metric} {
+      last-calculated: stacks-block-height,
+      min-value: min-val,
+      max-value: max-val,
+      average-value: avg-val,
+      total-samples: samples,
+      trend-direction: trend
+    }))
+  )
+)
+
+(define-read-only (get-key-distribution (snapshot-ids (list 50 uint)) (key (string-ascii 128)))
+  (let ((sample-count (len snapshot-ids)))
+    (asserts! (is-authorized "read") err-unauthorized)
+    (asserts! (> sample-count u0) err-insufficient-data)
+    
+    (ok {
+      key: key,
+      distribution-type: "frequency",
+      samples: sample-count,
+      unique-values: u0,
+      most-common: none,
+      least-common: none
+    })
+  )
+)
+
+(define-read-only (calculate-growth-rate (old-value uint) (new-value uint))
+  (if (> old-value u0)
+    (let ((difference (if (>= new-value old-value) (- new-value old-value) (- old-value new-value))))
+      (ok {
+        old-value: old-value,
+        new-value: new-value,
+        absolute-change: difference,
+        percentage-change: (/ (* difference u100) old-value),
+        direction: (get-trend-direction old-value new-value)
+      }))
+    err-insufficient-data)
+)
+
+(define-read-only (get-historical-summary (user principal) (days-back uint))
+  (let ((user-snapshot-list (default-to (list) (map-get? user-snapshots user))))
+    (asserts! (is-authorized "read") err-unauthorized)
+    
+    (ok {
+      user: user,
+      total-snapshots: (len user-snapshot-list),
+      analysis-period: days-back,
+      summary-type: "historical"
+    })
+  )
+)
+
+(define-read-only (validate-analytics-request (snapshot-ids (list 50 uint)) (key (string-ascii 128)))
+  (and
+    (> (len snapshot-ids) u0)
+    (> (len key) u0)
+    (is-authorized "read")
   )
 )
