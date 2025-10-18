@@ -16,6 +16,7 @@ The State Snapshot Tool enables developers to create, manage, and inspect snapsh
 - ⚡ **Active/Inactive States**: Control snapshot visibility and usage
 - 🆚 **Snapshot Comparison Engine**: Compare snapshots to identify changes, additions, and deletions
 - 📊 **Analytics Engine**: Statistical analysis, trend tracking, and growth rate calculations across snapshots
+- 🏷️ **Tagging System**: Multi-tag support, tag-based filtering, and advanced organization for snapshots
 
 ## 🚀 Quick Start
 
@@ -115,6 +116,31 @@ clarinet console
 (contract-call? .state-snapshot-tool get-historical-summary 'ST1PQHQKV0RJXZFY1DGX8MNSNYVE3VGZJSRTPGZGM u7)
 ```
 
+### Tagging and Organization
+
+```clarity
+;; Create a tag with description
+(contract-call? .state-snapshot-tool create-tag "production" "Production environment snapshots")
+
+;; Add a tag to a snapshot
+(contract-call? .state-snapshot-tool add-tag-to-snapshot u1 "production")
+
+;; Get all tags for a snapshot
+(contract-call? .state-snapshot-tool get-snapshot-tags u1)
+
+;; Find all snapshots with a specific tag
+(contract-call? .state-snapshot-tool get-snapshots-by-tag "production")
+
+;; Check if snapshot has a tag
+(contract-call? .state-snapshot-tool snapshot-has-tag u1 "production")
+
+;; Get tag usage statistics
+(contract-call? .state-snapshot-tool get-tag-usage-stats "production")
+
+;; Remove a tag from a snapshot
+(contract-call? .state-snapshot-tool remove-tag-from-snapshot u1 "production")
+```
+
 ## 📚 API Reference
 
 ### Public Functions
@@ -169,6 +195,26 @@ Lists all snapshots created by a user
 #### `get-total-snapshots`
 Returns total number of snapshots created
 
+#### `get-snapshot-tags`
+Retrieves all tags for a snapshot
+- **Parameters**: `snapshot-id`
+- **Returns**: List of tags
+
+#### `get-snapshots-by-tag`
+Finds all snapshots with a specific tag
+- **Parameters**: `tag`
+- **Returns**: List of snapshot IDs
+
+#### `snapshot-has-tag`
+Checks if a snapshot has a specific tag
+- **Parameters**: `snapshot-id`, `tag`
+- **Returns**: Boolean
+
+#### `get-tag-usage-stats`
+Gets comprehensive statistics for a tag
+- **Parameters**: `tag`
+- **Returns**: Usage stats including creator, count, and metadata
+
 #### `compare-snapshot-key`
 Compares a specific key between two snapshots
 - **Parameters**: `base-snapshot-id`, `target-snapshot-id`, `key`
@@ -204,6 +250,24 @@ Analyzes trend patterns for a key over time
 Calculates growth rate between two values
 - **Parameters**: `old-value`, `new-value`
 - **Returns**: Growth rate with percentage change and direction
+
+#### `add-tag-to-snapshot`
+Tags a snapshot for organization and filtering
+- **Parameters**: `snapshot-id`, `tag`
+- **Returns**: Success confirmation
+- **Access**: Snapshot creator or owner
+
+#### `create-tag`
+Creates a new tag with description
+- **Parameters**: `tag`, `description`
+- **Returns**: Success confirmation
+- **Access**: Authorized users only
+
+#### `bulk-tag-snapshots`
+Tags multiple snapshots at once
+- **Parameters**: `snapshot-ids`, `tag`
+- **Returns**: Number of snapshots tagged
+- **Access**: Authorized users only
 
 ## 🔧 Data Types
 

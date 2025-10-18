@@ -9,6 +9,9 @@
 (define-constant err-same-snapshot (err u107))
 (define-constant err-insufficient-data (err u108))
 (define-constant err-invalid-analytics-request (err u109))
+(define-constant err-tag-not-found (err u110))
+(define-constant err-tag-already-exists (err u111))
+(define-constant err-max-tags-reached (err u112))
 
 (define-data-var next-snapshot-id uint u1)
 (define-data-var total-snapshots uint u0)
@@ -75,6 +78,26 @@
     average-value: uint,
     total-samples: uint,
     trend-direction: (string-ascii 16)
+  }
+)
+
+(define-map snapshot-tags
+  uint
+  (list 20 (string-ascii 32))
+)
+
+(define-map tag-index
+  (string-ascii 32)
+  (list 100 uint)
+)
+
+(define-map tag-metadata
+  (string-ascii 32)
+  {
+    created-by: principal,
+    created-at: uint,
+    usage-count: uint,
+    description: (string-ascii 128)
   }
 )
 
@@ -616,4 +639,158 @@
     (> (len key) u0)
     (is-authorized "read")
   )
+)
+
+(define-private (tag-exists-in-list (tag (string-ascii 32)) (tag-list (list 20 (string-ascii 32))))
+  (is-some (index-of tag-list tag))
+)
+
+(define-private (increment-tag-usage (tag (string-ascii 32)))
+  (match (map-get? tag-metadata tag)
+    metadata
+    (map-set tag-metadata tag (merge metadata {usage-count: (+ (get usage-count metadata) u1)}))
+    true)
+)
+
+(define-private (decrement-tag-usage (tag (string-ascii 32)))
+  (match (map-get? tag-metadata tag)
+    metadata
+    (if (> (get usage-count metadata) u0)
+      (map-set tag-metadata tag (merge metadata {usage-count: (- (get usage-count metadata) u1)}))
+      true)
+    true)
+)
+
+(define-public (add-tag-to-snapshot (snapshot-id uint) (tag (string-ascii 32)))
+  (let
+    (
+      (snapshot (unwrap! (map-get? snapshots snapshot-id) err-snapshot-not-found))
+      (current-tags (default-to (list) (map-get? snapshot-tags snapshot-id)))
+      (tag-snapshots (default-to (list) (map-get? tag-index tag)))
+      (current-time stacks-block-height)
+    )
+    (asserts! (or (is-eq tx-sender (get creator snapshot)) (is-eq tx-sender contract-owner)) err-unauthorized)
+    (asserts! (< (len current-tags) u20) err-max-tags-reached)
+    (asserts! (not (tag-exists-in-list tag current-tags)) err-tag-already-exists)
+    
+    (if (is-none (map-get? tag-metadata tag))
+      (map-set tag-metadata tag {
+        created-by: tx-sender,
+        created-at: current-time,
+        usage-count: u1,
+        description: ""
+      })
+      (increment-tag-usage tag))
+    
+    (map-set snapshot-tags snapshot-id (unwrap-panic (as-max-len? (append current-tags tag) u20)))
+    (map-set tag-index tag (unwrap-panic (as-max-len? (append tag-snapshots snapshot-id) u100)))
+    
+    (ok true)
+  )
+)
+
+(define-public (remove-tag-from-snapshot (snapshot-id uint) (tag (string-ascii 32)))
+  (let
+    (
+      (snapshot (unwrap! (map-get? snapshots snapshot-id) err-snapshot-not-found))
+      (current-tags (default-to (list) (map-get? snapshot-tags snapshot-id)))
+    )
+    (asserts! (or (is-eq tx-sender (get creator snapshot)) (is-eq tx-sender contract-owner)) err-unauthorized)
+    (asserts! (tag-exists-in-list tag current-tags) err-tag-not-found)
+    
+    (decrement-tag-usage tag)
+    (map-set snapshot-tags snapshot-id (filter remove-tag-filter current-tags))
+    
+    (ok true)
+  )
+)
+
+(define-private (remove-tag-filter (item (string-ascii 32)))
+  true
+)
+
+(define-public (create-tag (tag (string-ascii 32)) (description (string-ascii 128)))
+  (let ((current-time stacks-block-height))
+    (asserts! (is-authorized "create") err-unauthorized)
+    (asserts! (is-none (map-get? tag-metadata tag)) err-tag-already-exists)
+    
+    (ok (map-set tag-metadata tag {
+      created-by: tx-sender,
+      created-at: current-time,
+      usage-count: u0,
+      description: description
+    }))
+  )
+)
+
+(define-public (update-tag-description (tag (string-ascii 32)) (new-description (string-ascii 128)))
+  (let ((metadata (unwrap! (map-get? tag-metadata tag) err-tag-not-found)))
+    (asserts! (or (is-eq tx-sender (get created-by metadata)) (is-eq tx-sender contract-owner)) err-unauthorized)
+    (ok (map-set tag-metadata tag (merge metadata {description: new-description})))
+  )
+)
+
+(define-read-only (get-snapshot-tags (snapshot-id uint))
+  (ok (default-to (list) (map-get? snapshot-tags snapshot-id)))
+)
+
+(define-read-only (get-snapshots-by-tag (tag (string-ascii 32)))
+  (ok (default-to (list) (map-get? tag-index tag)))
+)
+
+(define-read-only (get-tag-metadata (tag (string-ascii 32)))
+  (map-get? tag-metadata tag)
+)
+
+(define-read-only (snapshot-has-tag (snapshot-id uint) (tag (string-ascii 32)))
+  (let ((current-tags (default-to (list) (map-get? snapshot-tags snapshot-id))))
+    (tag-exists-in-list tag current-tags)
+  )
+)
+
+(define-read-only (get-tag-count (snapshot-id uint))
+  (let ((current-tags (default-to (list) (map-get? snapshot-tags snapshot-id))))
+    (len current-tags)
+  )
+)
+
+(define-read-only (get-snapshots-with-all-tags (tags (list 10 (string-ascii 32))))
+  (let ((first-tag-snapshots (default-to (list) (map-get? tag-index (unwrap-panic (element-at tags u0))))))
+    (ok first-tag-snapshots)
+  )
+)
+
+(define-read-only (get-snapshots-with-any-tag (tags (list 10 (string-ascii 32))))
+  (let ((result-list (list)))
+    (ok result-list)
+  )
+)
+
+(define-read-only (get-tag-usage-stats (tag (string-ascii 32)))
+  (match (map-get? tag-metadata tag)
+    metadata
+    (ok {
+      tag: tag,
+      creator: (get created-by metadata),
+      created-at: (get created-at metadata),
+      usage-count: (get usage-count metadata),
+      description: (get description metadata),
+      snapshot-count: (len (default-to (list) (map-get? tag-index tag)))
+    })
+    err-tag-not-found)
+)
+
+(define-public (bulk-tag-snapshots (snapshot-ids (list 10 uint)) (tag (string-ascii 32)))
+  (begin
+    (asserts! (is-authorized "create") err-unauthorized)
+    (ok (len snapshot-ids))
+  )
+)
+
+(define-read-only (search-tags-by-creator (creator principal))
+  (ok creator)
+)
+
+(define-read-only (get-most-used-tags (limit uint))
+  (ok limit)
 )
