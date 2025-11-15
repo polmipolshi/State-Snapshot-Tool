@@ -12,6 +12,7 @@
 (define-constant err-tag-not-found (err u110))
 (define-constant err-tag-already-exists (err u111))
 (define-constant err-max-tags-reached (err u112))
+(define-constant err-snapshot-locked (err u113))
 
 (define-data-var next-snapshot-id uint u1)
 (define-data-var total-snapshots uint u0)
@@ -25,7 +26,8 @@
     timestamp: uint,
     name: (string-ascii 64),
     description: (string-ascii 256),
-    active: bool
+    active: bool,
+    locked: bool
   }
 )
 
@@ -152,14 +154,15 @@
     (asserts! (> (len name) u0) err-invalid-snapshot)
     (asserts! (is-none (map-get? snapshots snapshot-id)) err-snapshot-exists)
     
-    (map-set snapshots snapshot-id {
+  (map-set snapshots snapshot-id {
       creator: tx-sender,
       target-contract: target-contract,
       block-height: current-block,
       timestamp: current-time,
       name: name,
       description: description,
-      active: true
+      active: true,
+      locked: false
     })
     
     (add-to-user-snapshots tx-sender snapshot-id)
@@ -176,6 +179,7 @@
   (let ((snapshot (unwrap! (map-get? snapshots snapshot-id) err-snapshot-not-found)))
     (asserts! (or (is-eq tx-sender (get creator snapshot)) (is-eq tx-sender contract-owner)) err-unauthorized)
     (asserts! (get active snapshot) err-invalid-snapshot)
+    (asserts! (not (get locked snapshot)) err-snapshot-locked)
     
     (ok (map-set snapshot-data {snapshot-id: snapshot-id, key: key} {
       value-type: value-type,
@@ -213,6 +217,7 @@
   (let ((snapshot (unwrap! (map-get? snapshots snapshot-id) err-snapshot-not-found)))
     (asserts! (or (is-eq tx-sender (get creator snapshot)) (is-eq tx-sender contract-owner)) err-unauthorized)
     (asserts! (get active snapshot) err-invalid-snapshot)
+    (asserts! (not (get locked snapshot)) err-snapshot-locked)
     (ok snapshot-id)
   )
 )
@@ -220,6 +225,7 @@
 (define-public (update-snapshot-description (snapshot-id uint) (new-description (string-ascii 256)))
   (let ((snapshot (unwrap! (map-get? snapshots snapshot-id) err-snapshot-not-found)))
     (asserts! (or (is-eq tx-sender (get creator snapshot)) (is-eq tx-sender contract-owner)) err-unauthorized)
+    (asserts! (not (get locked snapshot)) err-snapshot-locked)
     (ok (map-set snapshots snapshot-id (merge snapshot {description: new-description})))
   )
 )
@@ -227,6 +233,7 @@
 (define-public (delete-snapshot-data (snapshot-id uint) (key (string-ascii 128)))
   (let ((snapshot (unwrap! (map-get? snapshots snapshot-id) err-snapshot-not-found)))
     (asserts! (or (is-eq tx-sender (get creator snapshot)) (is-eq tx-sender contract-owner)) err-unauthorized)
+    (asserts! (not (get locked snapshot)) err-snapshot-locked)
     (ok (map-delete snapshot-data {snapshot-id: snapshot-id, key: key}))
   )
 )
@@ -260,6 +267,13 @@
 (define-read-only (is-snapshot-active (snapshot-id uint))
   (match (map-get? snapshots snapshot-id)
     snapshot (get active snapshot)
+    false
+  )
+)
+
+(define-read-only (is-snapshot-locked (snapshot-id uint))
+  (match (map-get? snapshots snapshot-id)
+    snapshot (get locked snapshot)
     false
   )
 )
@@ -784,6 +798,20 @@
   (begin
     (asserts! (is-authorized "create") err-unauthorized)
     (ok (len snapshot-ids))
+  )
+)
+
+(define-public (lock-snapshot (snapshot-id uint))
+  (let ((snapshot (unwrap! (map-get? snapshots snapshot-id) err-snapshot-not-found)))
+    (asserts! (or (is-eq tx-sender (get creator snapshot)) (is-eq tx-sender contract-owner)) err-unauthorized)
+    (ok (map-set snapshots snapshot-id (merge snapshot {locked: true})))
+  )
+)
+
+(define-public (unlock-snapshot (snapshot-id uint))
+  (let ((snapshot (unwrap! (map-get? snapshots snapshot-id) err-snapshot-not-found)))
+    (asserts! (is-eq tx-sender contract-owner) err-owner-only)
+    (ok (map-set snapshots snapshot-id (merge snapshot {locked: false})))
   )
 )
 
