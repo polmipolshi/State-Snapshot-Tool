@@ -14,6 +14,12 @@
 (define-constant err-max-tags-reached (err u112))
 (define-constant err-snapshot-locked (err u113))
 
+(define-constant err-invalid-token (err u114))
+(define-constant err-token-expired (err u115))
+(define-constant err-token-exists (err u116))
+(define-constant err-token-not-found (err u117))
+(define-constant err-token-unauthorized (err u118))
+
 (define-data-var next-snapshot-id uint u1)
 (define-data-var total-snapshots uint u0)
 
@@ -28,6 +34,16 @@
     description: (string-ascii 256),
     active: bool,
     locked: bool
+  }
+)
+
+(define-map access-tokens
+  (string-ascii 64)
+  {
+    snapshot-id: uint,
+    expires-at: uint,
+    created-by: principal,
+    action: (string-ascii 16)
   }
 )
 
@@ -821,4 +837,46 @@
 
 (define-read-only (get-most-used-tags (limit uint))
   (ok limit)
+)
+
+(define-public (create-access-token (snapshot-id uint) (token (string-ascii 64)) (expires-at uint) (action (string-ascii 16)))
+  (let
+    (
+      (snapshot (unwrap! (map-get? snapshots snapshot-id) err-snapshot-not-found))
+      (current-time stacks-block-height)
+    )
+    (asserts! (or (is-eq tx-sender (get creator snapshot)) (is-eq tx-sender contract-owner)) err-token-unauthorized)
+    (asserts! (is-none (map-get? access-tokens token)) err-token-exists)
+    (asserts! (> expires-at current-time) err-token-expired)
+    (ok (map-set access-tokens token {
+      snapshot-id: snapshot-id,
+      expires-at: expires-at,
+      created-by: tx-sender,
+      action: action
+    }))
+  )
+)
+
+(define-public (revoke-access-token (token (string-ascii 64)))
+  (match (map-get? access-tokens token)
+    entry
+    (begin
+      (asserts! (or (is-eq tx-sender (get created-by entry)) (is-eq tx-sender contract-owner)) err-token-unauthorized)
+      (ok (map-delete access-tokens token))
+    )
+    err-token-not-found)
+)
+
+(define-read-only (get-access-token-info (token (string-ascii 64)))
+  (map-get? access-tokens token)
+)
+
+(define-read-only (get-snapshot-data-with-token (token (string-ascii 64)) (key (string-ascii 128)))
+  (match (map-get? access-tokens token)
+    entry
+    (let ((current-time stacks-block-height))
+      (asserts! (> (get expires-at entry) current-time) err-token-expired)
+      (ok (map-get? snapshot-data {snapshot-id: (get snapshot-id entry), key: key}))
+    )
+    err-token-not-found)
 )
